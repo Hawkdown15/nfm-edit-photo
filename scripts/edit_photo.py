@@ -53,6 +53,15 @@ def dilate(mask, px):
     return np.array(img)
 
 
+def protect_bright(mask, img, box, level=90):
+    x0, y0, x1, y1 = box
+    lum = img.convert("L").point(lambda v: 255 if v > level else 0).filter(ImageFilter.MaxFilter(3))
+    bright = np.array(lum) > 0
+    mask = mask.copy()
+    mask[y0:y1, x0:x1][bright[y0:y1, x0:x1]] = 0
+    return mask
+
+
 # ---------- removal ----------
 def find_iopaint():
     found = shutil.which("iopaint")
@@ -132,8 +141,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("image")
     ap.add_argument("--mask", help="PNG mask, white = area to remove")
-    ap.add_argument("--box", type=int, nargs=4, metavar=("X0", "Y0", "X1", "Y1"),
-                    help="rectangle to remove if no mask file")
+    ap.add_argument("--box", type=int, nargs=4, action="append", metavar=("X0", "Y0", "X1", "Y1"),
+                    help="rectangle to remove; repeat for several objects, can be added to --mask")
+    ap.add_argument("--protect", type=int, nargs=4, action="append", metavar=("X0", "Y0", "X1", "Y1"),
+                    help="inside this rectangle never touch bright pixels (e.g. the edge of a white logo board)")
     ap.add_argument("--pad", type=int, default=12, help="extra pixels around box/mask")
     ap.add_argument("--grow", type=int, default=3, help="grow mask edge by N px (cleaner fill)")
     ap.add_argument("--enhance", type=float, default=0.3, help="0 = off, 0.3 default, max ~0.6")
@@ -148,13 +159,16 @@ def main():
 
     if a.mask:
         mask = load_mask(a.mask, size)
-    elif a.box:
-        mask = box_mask(size, a.box, a.pad)
     else:
         mask = None
+    for box in a.box or []:
+        m = box_mask(size, box, a.pad)
+        mask = m if mask is None else np.maximum(mask, m)
 
     if mask is not None:
         mask = dilate(mask, a.grow)
+        for box in a.protect or []:
+            mask = protect_bright(mask, img, box)
     if a.mask_out and mask is not None:
         Image.fromarray(mask).save(a.mask_out)
         print("mask saved:", a.mask_out)
